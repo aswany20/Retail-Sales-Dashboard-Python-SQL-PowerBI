@@ -1,0 +1,58 @@
+"""
+Cleaning script for the retail branch sales dataset (Feb-Jul 2026).
+
+Input : raw Excel export from the branch system (sales_data.xlsx)
+Output: clean_data.csv (loaded into SQL Server, then used by Power BI)
+
+The original column names in the raw file are in Arabic, so they are kept
+in the code below and renamed to English at the end.
+"""
+
+import pandas as pd
+
+INPUT_FILE = "sales_data.xlsx"
+OUTPUT_FILE = "clean_data.csv"
+
+df = pd.read_excel(INPUT_FILE)
+
+# Payment type is stored as a separate row between invoices.
+# Copy it to a column, then fill it backward to every invoice row.
+df["نوع الدفع"] = df["رقم الفاتورة"].where(df["م"].isna())
+df["نوع الدفع"] = df["نوع الدفع"].bfill()  # backward fill
+df["نوع الدفع"] = df["نوع الدفع"].replace({"اّجل": "آجل", "نقدى": "نقدي"})  # fix spelling variants
+
+# Remove the extra payment-type rows and unused columns
+df = df[df["م"].notna()].copy()
+df = df.drop(columns=["كود صنف المبيعات", "الوحدة", "المندوب", "م"])
+
+# Empty quantities and values mean zero
+cols = ["كمية المبيعات", "قيمة المبيعات", "كمية المرتجع", "قيمة المرتجع"]
+df[cols] = df[cols].fillna(0)
+
+# Rename columns to English
+df = df.rename(columns={
+    "العميل": "customer_name",
+    "رقم الفاتورة": "invoice_no",
+    "الصنف": "item_name",
+    "كمية المبيعات": "qty_sold",
+    "السعر": "unit_price",
+    "قيمة المبيعات": "sales_value",
+    "سعر الشراء": "unit_cost",
+    "التاريخ": "sale_date",
+    "كمية المرتجع": "qty_returned",
+    "قيمة المرتجع": "returns_value",
+    "صافى المبيعات": "net_sales",
+    "نوع الدفع": "payment_method",
+})
+
+# Fill missing unit cost from another row of the same item
+df["unit_cost"] = df["unit_cost"].fillna(
+    df.groupby("item_name")["unit_cost"].transform("first")
+)
+df = df.dropna(subset=["unit_cost"])
+
+print("Shape:", df.shape)
+print("Null values:")
+print(df.isna().sum())
+
+df.to_csv(OUTPUT_FILE, index=False, encoding="utf-8-sig")
